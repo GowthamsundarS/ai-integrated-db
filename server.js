@@ -4,16 +4,20 @@ const crypto = require('crypto');
 const path = require('path');
 const { Pool } = require('pg');
 const mysql = require('mysql2/promise');
+const { createAiKeys } = require('./ai-keys/server');
 
 const PORT = process.env.PORT || 3000;
-const ENV_MODEL = process.env.NVIDIA_MODEL || '';
-const NVIDIA_BASE_URL = (process.env.NVIDIA_BASE_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/$/, '');
 const MAX_ROWS = parseInt(process.env.MAX_ROWS || '200', 10);
 const SESSION_TTL_MS = 30 * 60 * 1000;
+
+// Drop-in AI API keys module (see ai-keys/README.md).
+const aiKeys = createAiKeys({ env: process.env });
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+app.use('/api/ai', aiKeys.router);
+app.use('/ai-keys', express.static(path.join(__dirname, 'ai-keys', 'client')));
 
 /* ---------------- Sessions (in memory only) ---------------- */
 const sessions = new Map(); // token -> { adapter, schema, allowWrites, proposals, last }
@@ -182,51 +186,6 @@ function classifySql(sql) {
   return single && readLike ? 'read' : 'write';
 }
 
-async function askLLM(system, messages, model) {
-  if (!process.env.NVIDIA_API_KEY) throw new Error('NVIDIA_API_KEY is not set on the server (.env).');
-  const r = await fetch(`${NVIDIA_BASE_URL}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'accept': 'application/json',
-      'authorization': `Bearer ${process.env.NVIDIA_API_KEY}`
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 1500,
-      temperature: 0,
-      stream: false,
-      messages: [{ role: 'system', content: system }, ...messages]
-    })
-  });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`Model "${model}" failed: ` + (data?.detail || data?.error?.message || data?.title || `HTTP ${r.status}`) + ' (pick another model from the dropdown)');
-  const text = data?.choices?.[0]?.message?.content;
-  if (!text) throw new Error('NVIDIA API returned an empty response.');
-  return text.replace(/<think>[\s\S]*?<\/think>/g, '').trim(); // strip reasoning blocks if a reasoning model is used
-}
-
-const NON_CHAT = /embed|rerank|guard|safety|reward|retriev|parse|clip|vila|-vl|vision|riva|translate|bge|whisper|tts|asr|stable|sdxl|flux|cosmos|molmim|diffusion|nv-/i;
-const PREFERRED = [/nemotron-3-super/, /nemotron-super/, /llama-4-maverick/, /gpt-oss-120b/, /llama-3\.3-70b/, /qwen.*(72b|235b|coder)/, /deepseek/, /mistral.*large/];
-let modelCache = { at: 0, ids: [] };
-
-async function listModels() {
-  if (!process.env.NVIDIA_API_KEY) throw new Error('NVIDIA_API_KEY is not set on the server (.env).');
-  if (Date.now() - modelCache.at < 10 * 60 * 1000 && modelCache.ids.length) return modelCache.ids;
-  const r = await fetch(`${NVIDIA_BASE_URL}/models`, { headers: { authorization: `Bearer ${process.env.NVIDIA_API_KEY}` } });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d?.detail || d?.error?.message || `Could not list models (HTTP ${r.status})`);
-  const ids = (d.data || []).map(m => m.id).filter(id => !NON_CHAT.test(id)).sort();
-  modelCache = { at: Date.now(), ids };
-  return ids;
-}
-
-function pickDefault(ids) {
-  if (ENV_MODEL && ids.includes(ENV_MODEL)) return ENV_MODEL;
-  for (const re of PREFERRED) { const m = ids.find(id => re.test(id)); if (m) return m; }
-  return ids[0] || ENV_MODEL || '';
-}
-
 function parseModelJson(text) {
   const cleaned = text.replace(/```json|```/g, '').trim();
   const start = cleaned.indexOf('{'), end = cleaned.lastIndexOf('}');
@@ -265,11 +224,9 @@ app.post('/api/disconnect', async (req, res) => {
 app.get('/api/models', async (req, res) => {
   const s = getSession(req, res); if (!s) return;
   try {
-    const ids = await listModels();
-    res.json({ models: ids, default: pickDefault(ids) });
+    res.json(await aiKeys.listModels());
   } catch (e) {
-    // fall back to the env model so the app still works if listing is unavailable
-    res.json({ models: ENV_MODEL ? [ENV_MODEL] : [], default: ENV_MODEL, warning: e.message });
+    res.status(500).json({ models: [], default: '', error: e.message });
   }
 });
 
@@ -297,9 +254,9 @@ RULES:
 - Respond with ONLY a JSON object: {"reply": "<clear, helpful answer in plain text>", "sql": "<single statement or null>"}`;
 
   try {
-    const model = (typeof req.body.model === 'string' && req.body.model.trim()) || ENV_MODEL;
-    if (!model) return res.status(400).json({ error: 'No model selected.' });
-    const parsed = parseModelJson(await askLLM(system, messages, model));
+    const modelRef = (typeof req.body.model === 'string' && req.body.model.trim()) || '';
+    if (!modelRef) return res.status(400).json({ error: 'No model selected. Open the API Keys window and connect a provider.' });
+    const parsed = parseModelJson(await aiKeys.chat({ modelRef, system, messages }));
     let proposal = null;
     if (parsed.sql && typeof parsed.sql === 'string' && parsed.sql.trim()) {
       const sql = parsed.sql.trim();

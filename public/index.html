@@ -26,6 +26,8 @@ h1{font-size:20px;margin:0 0 4px}
 .sub{color:var(--muted);font-size:13px;margin:0 0 8px}
 .row{display:grid;grid-template-columns:1fr 110px;gap:10px}
 #err{color:var(--danger);font-size:14px;margin-top:12px;white-space:pre-wrap}
+.card-title-row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:4px}
+.keybtn{font-size:13px;padding:6px 12px;white-space:nowrap}
 
 /* app */
 #app{display:grid;grid-template-columns:280px 1fr 390px;height:100vh}
@@ -89,12 +91,16 @@ form#chat{display:flex;gap:10px;padding:14px 20px;border-top:1px solid var(--lin
   #simPanel{position:fixed;top:0;right:0;width:min(420px,100vw);height:100vh;z-index:30;box-shadow:-8px 0 30px rgba(0,0,0,.35)}
 }
 </style>
+<link rel="stylesheet" href="/ai-keys/ai-keys.css">
 </head>
 <body>
 
 <div id="connect">
   <div class="card">
-    <h1>Connect to your database</h1>
+    <div class="card-title-row">
+      <h1>Connect to your database</h1>
+      <button type="button" class="keybtn" data-aik-open>AI API keys</button>
+    </div>
     <p class="sub">Credentials are kept in server memory for this session only and are never saved.</p>
     <form id="connForm">
       <label>Database type</label>
@@ -119,7 +125,7 @@ form#chat{display:flex;gap:10px;padding:14px 20px;border-top:1px solid var(--lin
   <main>
     <header>
       <div><b id="dbname"></b><span class="badge" id="mode"></span></div>
-      <div style="display:flex;gap:8px;align-items:center"><button id="simShow">Simulation</button><select id="model" title="AI model" style="width:260px"><option>Loading models…</option></select><button id="disc">Disconnect</button></div>
+      <div style="display:flex;gap:8px;align-items:center"><button id="simShow">Simulation</button><button type="button" id="aiKeysBtn" data-aik-open>API keys</button><select id="model" title="AI model" style="width:260px"><option>Loading models…</option></select><button id="disc">Disconnect</button></div>
     </header>
     <div id="log"></div>
     <form id="chat">
@@ -147,12 +153,33 @@ let token = null, history = [];
 const sim = new SimulationEngine();
 let connectedTables = [], simSql = '', simTimer = null, simView = 'after';
 async function loadModels() {
+  const sel = $('model');
   try {
     const r = await fetch('/api/models', { headers: { 'x-session': token } });
     const d = await r.json();
-    $('model').innerHTML = d.models.length ? d.models.map(m => `<option ${m === d.default ? 'selected' : ''}>${esc(m)}</option>`).join('') : '<option value="">No models found</option>';
-    if (d.warning) addBot('Could not load the model list: ' + d.warning, true);
-  } catch (e) { $('model').innerHTML = '<option value="">Model list unavailable</option>'; }
+    if (!r.ok) throw new Error(d.error || 'Request failed');
+    sel.innerHTML = '';
+    if (!d.models || !d.models.length) {
+      sel.appendChild(new Option('No models — add an API key', ''));
+    } else {
+      const groups = new Map();
+      for (const m of d.models) {
+        if (!groups.has(m.provider)) groups.set(m.provider, { name: m.providerName, items: [] });
+        groups.get(m.provider).items.push(m);
+      }
+      for (const [, g] of groups) {
+        const og = document.createElement('optgroup');
+        og.label = g.name;
+        for (const m of g.items) og.appendChild(new Option(m.id, `${m.provider}::${m.id}`));
+        sel.appendChild(og);
+      }
+      if (d.default) sel.value = d.default;
+    }
+    if (d.warning) addBot('Could not load some models: ' + d.warning, true);
+  } catch (e) {
+    sel.innerHTML = '<option value="">Model list unavailable</option>';
+    addBot('Could not load the model list: ' + e.message, true);
+  }
 }
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -198,6 +225,8 @@ $('disc').onclick = async () => {
   await api('/api/disconnect').catch(() => {});
   token = null; simSql = ''; $('app').classList.add('hidden'); $('connect').classList.remove('hidden');
 };
+
+document.addEventListener('ai-keys:changed', () => { if (token) loadModels(); });
 
 function setSimPanel(open) {
   $('simPanel').classList.toggle('hidden', !open);
@@ -333,5 +362,6 @@ function addProposal(p) {
   };
 }
 </script>
+<script src="/ai-keys/ai-keys.js" data-api-base="/api/ai" data-fab="false"></script>
 </body>
 </html>
