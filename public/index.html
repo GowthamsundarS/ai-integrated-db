@@ -45,6 +45,9 @@ header .badge{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid
 .msg.user{align-self:flex-end;background:var(--accent);color:var(--accent-t)}
 .msg.bot{align-self:flex-start;background:var(--card);border:1px solid var(--line)}
 .msg.err{color:var(--danger)}
+.msg code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:var(--code);padding:1px 4px;border-radius:4px}
+.msg pre.codeblock{margin:8px 0;padding:8px 10px;background:var(--code);border-radius:8px;overflow:auto;white-space:pre-wrap}
+.msg pre.codeblock code{padding:0;background:transparent}
 .proposal{align-self:flex-start;width:min(860px,100%);background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:12px;padding:14px}
 .proposal.write{border-left-color:var(--danger)}
 .proposal .top{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:8px}
@@ -120,7 +123,7 @@ form#chat{display:flex;gap:10px;padding:14px 20px;border-top:1px solid var(--lin
     </header>
     <div id="log"></div>
     <form id="chat">
-      <input id="q" placeholder="Ask about your data… e.g. “top 10 customers by total orders”" autocomplete="off">
+      <input id="q" placeholder="Ask anything… e.g. “top 10 customers by total orders” or “how do I secure this app?”" autocomplete="off">
       <button class="primary" id="send">Send</button>
     </form>
   </main>
@@ -186,7 +189,7 @@ $('connForm').onsubmit = async e => {
     }).catch(err => {
       $('simBody').innerHTML = `<p class="sim-empty">Simulation unavailable: ${esc(err.message || err)}</p>`;
     });
-    addBot(`Connected. I can see ${d.tables.length} table(s). Ask me anything about the structure or the data. I'll show you the SQL first and nothing runs until you approve it.`);
+    addBot(`Connected. I can see ${d.tables.length} table(s). Ask me anything — about your data, the schema, SQL, security, or general questions. I'll show any SQL first and nothing runs until you approve it.`);
   } catch (ex) { $('err').textContent = ex.message; }
   $('connBtn').disabled = false; $('connBtn').textContent = 'Connect';
 };
@@ -264,7 +267,23 @@ function renderSchema(tables) {
 
 function scroll() { const l = $('log'); l.scrollTop = l.scrollHeight; }
 function addUser(t) { const d = document.createElement('div'); d.className = 'msg user'; d.textContent = t; $('log').appendChild(d); scroll(); }
-function addBot(t, err) { const d = document.createElement('div'); d.className = 'msg bot' + (err ? ' err' : ''); d.textContent = t; $('log').appendChild(d); scroll(); return d; }
+function formatText(t) {
+  let s = esc(t);
+  s = s.replace(/```([\s\S]*?)```/g, (_, code) => `<pre class="codeblock"><code>${code.replace(/^\n|\n$/g, '')}</code></pre>`);
+  return s.split(/(<pre class="codeblock">[\s\S]*?<\/pre>)/g).map(part => {
+    if (part.startsWith('<pre class="codeblock">')) return part;
+    return part.split('\n').map(line => {
+      if (!line.trim()) return '<br>';
+      const indent = (line.match(/^\s*/) || [''])[0].length;
+      let body = line.slice(indent);
+      if (/^[-*]\s+/.test(body)) body = '• ' + body.replace(/^[-*]\s+/, '');
+      body = body.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+      const pad = Math.min(indent, 6) * 12;
+      return `<div${pad ? ` style="padding-left:${pad}px"` : ''}>${body}</div>`;
+    }).join('');
+  }).join('');
+}
+function addBot(t, err) { const d = document.createElement('div'); d.className = 'msg bot' + (err ? ' err' : ''); d.innerHTML = err ? esc(t) : formatText(t); $('log').appendChild(d); scroll(); return d; }
 
 $('chat').onsubmit = async e => {
   e.preventDefault();

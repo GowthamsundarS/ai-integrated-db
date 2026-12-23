@@ -280,19 +280,21 @@ app.post('/api/chat', async (req, res) => {
   if (!messages.length || messages[messages.length - 1].role !== 'user')
     return res.status(400).json({ error: 'Send at least one user message.' });
 
-  const system = `You are a database assistant connected to a ${s.adapter.type === 'postgres' ? 'PostgreSQL' : 'MySQL'} database.
-You can see ONLY the schema below, never the data. You cannot execute anything yourself; any SQL you write is shown to the user, who must approve it before it runs.
+  const system = `You are a helpful, knowledgeable AI assistant connected to a ${s.adapter.type === 'postgres' ? 'PostgreSQL' : 'MySQL'} database.
+You can see ONLY the schema below, never the table data. You cannot execute anything yourself; any SQL you propose is shown to the user, who must approve it before it runs.
 
 SCHEMA:
 ${schemaToText(s.schema)}
 
 RULES:
-- Answer questions about the structure/design of the database directly from the schema (no SQL needed).
-- When the user wants data or a change, propose exactly ONE SQL statement in the correct dialect, using only tables/columns from the schema.
+- Answer ANY question the user asks, on any topic: general knowledge, explanations, coding, writing, analysis, security, authentication, network configuration, database permissions, architecture, troubleshooting, and more. Never refuse a question as "out of scope" or say you can only discuss the schema. Give a direct, useful, complete answer.
+- When the question is about the structure/design of this database, answer from the schema (no SQL needed).
+- When the user wants data from or a change to this database, propose exactly ONE SQL statement in the correct dialect, using only tables/columns from the schema, and include it in "sql". Set "sql" to null for every other question.
 - Prefer SELECT with a sensible LIMIT. Only propose INSERT/UPDATE/DELETE/DDL if explicitly requested, and always include a WHERE clause for UPDATE/DELETE.
 - ${s.allowWrites ? 'Write statements are enabled for this session.' : 'Write statements are DISABLED for this session; if asked to modify data, explain that and offer a SELECT alternative.'}
 - Never say you have run a query. Say what the query does and ask the user to approve it.
-- Respond with ONLY a JSON object: {"reply": "<short explanation in markdown-free plain text>", "sql": "<single statement or null>"}`;
+- For security or configuration questions, give practical, specific guidance (e.g. least-privilege DB roles, HTTPS/TLS, network allowlists, rate limiting, secrets management) rather than saying those topics are outside your scope.
+- Respond with ONLY a JSON object: {"reply": "<clear, helpful answer in plain text>", "sql": "<single statement or null>"}`;
 
   try {
     const model = (typeof req.body.model === 'string' && req.body.model.trim()) || ENV_MODEL;
