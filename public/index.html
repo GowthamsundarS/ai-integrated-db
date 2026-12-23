@@ -28,7 +28,8 @@ h1{font-size:20px;margin:0 0 4px}
 #err{color:var(--danger);font-size:14px;margin-top:12px;white-space:pre-wrap}
 
 /* app */
-#app{display:grid;grid-template-columns:280px 1fr;height:100vh}
+#app{display:grid;grid-template-columns:280px 1fr 390px;height:100vh}
+#app.sim-collapsed{grid-template-columns:280px 1fr}
 aside{border-right:1px solid var(--line);background:var(--card);overflow:auto;padding:16px}
 aside h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 10px}
 .tbl{margin-bottom:8px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
@@ -56,7 +57,34 @@ table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 th{position:sticky;top:0;background:var(--code)}
 form#chat{display:flex;gap:10px;padding:14px 20px;border-top:1px solid var(--line);background:var(--card)}
-@media(max-width:760px){#app{grid-template-columns:1fr}aside{display:none}}
+
+/* simulation window */
+#simPanel{border-left:1px solid var(--line);background:var(--card);display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden}
+.sim-titlebar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line);background:var(--card)}
+.sim-titlebar b{font-size:14px}
+.sim-badge{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.06em;padding:2px 7px;border-radius:99px;border:1px solid #d9a441;color:#b47b16;background:rgba(217,164,65,.12);margin-left:8px;vertical-align:middle}
+@media(prefers-color-scheme:dark){.sim-badge{color:#f0be61;border-color:#8c6a2b}}
+.sim-tools{display:flex;gap:6px}
+.sim-tools button{padding:5px 9px;font-size:12px}
+.sim-body{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.sim-note{font-size:12.5px;color:var(--muted);line-height:1.45;border:1px dashed #d9a441;border-radius:8px;padding:8px 10px;background:rgba(217,164,65,.06)}
+.sim-title{font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sim-meta{font-size:12px;color:var(--muted)}
+.sim-table{border:1px dashed #d9a441;border-radius:8px;overflow:auto;max-height:none}
+.sim-table th{background:rgba(217,164,65,.10)}
+.sim-empty{color:var(--muted);font-size:13px}
+.sim-tabs{display:flex;gap:6px}
+.sim-tabs button{padding:4px 10px;font-size:12px}
+.sim-tabs button.on{background:var(--accent);color:var(--accent-t);border-color:var(--accent)}
+.sim-list{font-size:12.5px;color:var(--muted);margin:0;padding-left:18px}
+.sim-list li{margin:4px 0}
+#simShow{display:none}
+#app.sim-collapsed #simShow{display:inline-block}
+@media(max-width:1100px){#app{grid-template-columns:1fr 340px}#app.sim-collapsed{grid-template-columns:1fr}aside{display:none}}
+@media(max-width:700px){
+  #app,#app.sim-collapsed{grid-template-columns:1fr}
+  #simPanel{position:fixed;top:0;right:0;width:min(420px,100vw);height:100vh;z-index:30;box-shadow:-8px 0 30px rgba(0,0,0,.35)}
+}
 </style>
 </head>
 <body>
@@ -88,7 +116,7 @@ form#chat{display:flex;gap:10px;padding:14px 20px;border-top:1px solid var(--lin
   <main>
     <header>
       <div><b id="dbname"></b><span class="badge" id="mode"></span></div>
-      <div style="display:flex;gap:8px;align-items:center"><select id="model" title="AI model" style="width:260px"><option>Loading models…</option></select><button id="disc">Disconnect</button></div>
+      <div style="display:flex;gap:8px;align-items:center"><button id="simShow">Simulation</button><select id="model" title="AI model" style="width:260px"><option>Loading models…</option></select><button id="disc">Disconnect</button></div>
     </header>
     <div id="log"></div>
     <form id="chat">
@@ -96,11 +124,25 @@ form#chat{display:flex;gap:10px;padding:14px 20px;border-top:1px solid var(--lin
       <button class="primary" id="send">Send</button>
     </form>
   </main>
+  <section id="simPanel" aria-label="Simulation panel">
+    <div class="sim-titlebar">
+      <div><b>Simulation Preview</b><span class="sim-badge">DEMO DATA</span></div>
+      <div class="sim-tools">
+        <button id="simReseed" title="Generate fresh demo values">↻ Regenerate</button>
+        <button id="simToggle" title="Hide simulation panel">✕</button>
+      </div>
+    </div>
+    <div id="simBody" class="sim-body"><p class="sim-empty">Connecting simulator…</p></div>
+  </section>
 </div>
 
+<script src="/vendor/sql-wasm.js"></script>
+<script src="/simulation.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 let token = null, history = [];
+const sim = new SimulationEngine();
+let connectedTables = [], simSql = '', simTimer = null, simView = 'after';
 async function loadModels() {
   try {
     const r = await fetch('/api/models', { headers: { 'x-session': token } });
@@ -134,7 +176,16 @@ $('connForm').onsubmit = async e => {
     $('mode').textContent = d.allowWrites ? 'writes allowed (with approval)' : 'read-only';
     renderSchema(d.tables);
     $('connect').classList.add('hidden'); $('app').classList.remove('hidden');
+    connectedTables = d.tables;
     history = []; $('log').innerHTML = ''; loadModels();
+    if (window.innerWidth <= 700) setSimPanel(false); else setSimPanel(true);
+    $('simBody').innerHTML = '<p class="sim-empty">Loading demo data generator…</p>';
+    sim.init().then(() => {
+      sim.setSchema(connectedTables);
+      renderSimIntro();
+    }).catch(err => {
+      $('simBody').innerHTML = `<p class="sim-empty">Simulation unavailable: ${esc(err.message || err)}</p>`;
+    });
     addBot(`Connected. I can see ${d.tables.length} table(s). Ask me anything about the structure or the data. I'll show you the SQL first and nothing runs until you approve it.`);
   } catch (ex) { $('err').textContent = ex.message; }
   $('connBtn').disabled = false; $('connBtn').textContent = 'Connect';
@@ -142,8 +193,67 @@ $('connForm').onsubmit = async e => {
 
 $('disc').onclick = async () => {
   await api('/api/disconnect').catch(() => {});
-  token = null; $('app').classList.add('hidden'); $('connect').classList.remove('hidden');
+  token = null; simSql = ''; $('app').classList.add('hidden'); $('connect').classList.remove('hidden');
 };
+
+function setSimPanel(open) {
+  $('simPanel').classList.toggle('hidden', !open);
+  $('app').classList.toggle('sim-collapsed', !open);
+}
+$('simToggle').onclick = () => setSimPanel(false);
+$('simShow').onclick = () => setSimPanel(true);
+$('simReseed').onclick = () => {
+  if (!sim.ready) return;
+  sim.regenerate();
+  if (simSql) renderSimulation(simSql); else renderSimIntro();
+};
+
+function renderSimIntro() {
+  const list = sim.summary();
+  $('simBody').innerHTML = `
+    <div class="sim-note"><b>Preview only.</b> This window runs proposed SQL against generated demo rows in your browser. Your real table data is never read or sent anywhere.</div>
+    <div class="sim-title">Demo dataset ready</div>
+    <div class="sim-meta">${list.length} demo table(s), 12 synthetic rows each — built from your schema.</div>
+    <ul class="sim-list">${list.map(t => `<li>${esc(t.name)} <span style="color:var(--muted)">(${t.demoRows} demo rows)</span></li>`).join('')}</ul>
+    <p class="sim-empty">When the assistant proposes a query, the simulated result table will appear here before you approve anything.</p>`;
+}
+
+function simTableHtml(columns, rows) {
+  if (!columns || !columns.length) return '<p class="sim-empty">No columns to display.</p>';
+  return `<div class="tablewrap sim-table"><table><thead><tr>${columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${
+    rows.map(r => `<tr>${r.map(v => `<td>${v === null ? '<i style="color:var(--muted)">null</i>' : esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td>`).join('')}</tr>`).join('')
+  }</tbody></table></div>`;
+}
+
+function renderSimulation(sql) {
+  simSql = sql || '';
+  if (!sim.ready || !sql) { renderSimIntro(); return; }
+  const r = sim.simulate(sql);
+  if (r.kind === 'write') {
+    const showBefore = simView === 'before' && r.before;
+    const cols = showBefore ? r.before.columns : r.columns;
+    const rows = showBefore ? r.before.rows : r.rows;
+    $('simBody').innerHTML = `
+      <div class="sim-note"><b>What-if preview.</b> Simulated on demo rows only — your database is untouched until you click “Approve &amp; run”.</div>
+      <div class="sim-title">Simulated change</div>
+      <div class="sim-meta">${r.affected} demo row(s) affected${r.table ? ' in <b>' + esc(r.table) + '</b>' : ''}</div>
+      ${r.before ? `<div class="sim-tabs">
+        <button class="${showBefore ? 'on' : ''}" data-simview="before">Before</button>
+        <button class="${!showBefore ? 'on' : ''}" data-simview="after">After</button>
+      </div>` : ''}
+      ${simTableHtml(cols, rows)}`;
+    $('simBody').querySelectorAll('[data-simview]').forEach(b => b.onclick = () => { simView = b.dataset.simview; renderSimulation(simSql); });
+    return;
+  }
+  const banner = r.ok
+    ? '<div class="sim-note"><b>Demo result.</b> Computed from synthetic rows — not your real data. Run the approved query to see actual results.</div>'
+    : `<div class="sim-note"><b>Approximate preview.</b> Exact evaluation was not possible (${esc(r.reason)}), so this shows an illustrative demo layout based on your schema.</div>`;
+  $('simBody').innerHTML = `
+    ${banner}
+    <div class="sim-title">${r.ok ? 'Simulated result table' : 'Illustrative result shape'}</div>
+    <div class="sim-meta">${r.ok ? `${r.totalRows} demo row(s)` : 'Sample demo values'} · ${(r.columns || []).length} column(s)</div>
+    ${simTableHtml(r.columns, r.rows)}`;
+}
 
 function renderSchema(tables) {
   $('schema').innerHTML = tables.map(t => `
@@ -187,6 +297,9 @@ function addProposal(p) {
   $('log').appendChild(el); scroll();
   const ta = el.querySelector('textarea'), run = el.querySelector('.run'), rej = el.querySelector('.rej'), st = el.querySelector('.status');
   const lock = () => { run.disabled = rej.disabled = ta.disabled = true; };
+  simView = 'after';
+  renderSimulation(ta.value);
+  ta.oninput = () => { clearTimeout(simTimer); simTimer = setTimeout(() => renderSimulation(ta.value), 350); };
   rej.onclick = () => { lock(); st.textContent = 'Rejected, not executed.'; history.push({ role: 'user', content: '(I rejected that query.)' }); };
   run.onclick = async () => {
     if (p.kind === 'write' && !confirm('This statement can MODIFY your data. Run it?')) return;
