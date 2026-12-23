@@ -29,7 +29,13 @@ Open http://localhost:3000, enter your DB credentials, and start chatting.
 
 ## Choosing a model
 
-After connecting, the app fetches the models available to your NVIDIA key and shows them in a dropdown (top right), so retired models never break it. Optionally set `NVIDIA_MODEL` in `.env` as the preferred default. For a self-hosted NIM, set `NVIDIA_BASE_URL`.
+Open the **AI API keys** window (on the connect screen and in the chat header) to add one or more
+provider API keys. Each key is tested, kept in server memory only, and every model enabled for that
+key appears grouped by provider in the model dropdown. Providers include NVIDIA NIM, OpenAI,
+Anthropic, Gemini, OpenRouter, Groq, Together, DeepSeek, Mistral, xAI and custom OpenAI-compatible
+endpoints. You can also provide keys through `.env` / environment variables (for example
+`NVIDIA_API_KEY`, optionally with `NVIDIA_MODEL` and `NVIDIA_BASE_URL`). See `ai-keys/README.md`
+for the full list and how to reuse the module in another project.
 
 ## Safety tips
 
@@ -41,3 +47,5 @@ After connecting, the app fetches the models available to your NVIDIA key and sh
 
 - `server.js`: Express API, DB adapters, NVIDIA API call, approval gate
 - `public/index.html`: single-page frontend (connect form, schema sidebar, chat, approval cards)
+- `ai-keys/`: portable AI API keys window (client widget + server router + provider registry);
+  see `ai-keys/README.md` for dropping it into other projects
